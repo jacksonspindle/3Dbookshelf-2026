@@ -4,8 +4,6 @@ import {
   getCoverUrl,
   fetchCoverAsDataUrl,
   getBookDetails,
-  generateSpineImage,
-  generateBackCover,
 } from '../services/bookApi'
 import './BookSearch.css'
 
@@ -20,22 +18,6 @@ function debounce(func, wait) {
     clearTimeout(timeout)
     timeout = setTimeout(later, wait)
   }
-}
-
-// Book color based on subject/genre
-const getBookColor = (subjects = []) => {
-  const subjectStr = subjects.join(' ').toLowerCase()
-
-  if (subjectStr.includes('fiction') || subjectStr.includes('novel')) return '#800020'
-  if (subjectStr.includes('science')) return '#1B4D3E'
-  if (subjectStr.includes('history')) return '#8B4513'
-  if (subjectStr.includes('biography')) return '#191970'
-  if (subjectStr.includes('philosophy')) return '#4B0082'
-  if (subjectStr.includes('art')) return '#D2691E'
-  if (subjectStr.includes('cook') || subjectStr.includes('food')) return '#A0522D'
-  if (subjectStr.includes('business') || subjectStr.includes('finance')) return '#2F4F4F'
-
-  return '#8B4513' // Default brown
 }
 
 export default function BookSearch({ onBookSelect, onCancel }) {
@@ -91,21 +73,16 @@ export default function BookSearch({ onBookSelect, onCancel }) {
         // Details fetch failed, continue without description
       }
 
-      // Get the book color based on subjects
-      const color = getBookColor(book.subjects)
-
       // Fetch cover image and convert to data URL
       let coverData = null
       if (book.coverId) {
         coverData = await fetchCoverAsDataUrl(book.coverId)
       }
 
-      // Generate spine and back cover
       const authorName = book.authors?.[0] || 'Unknown Author'
-      const spineImage = generateSpineImage(book.title, authorName, color)
-      const backImage = generateBackCover(description, color)
 
-      // Prepare book data for the form
+      // Prepare book data - spine/back will be generated dynamically by Book3D
+      // using the extracted cover color for consistent coloring
       const bookData = {
         title: book.title,
         author: authorName,
@@ -114,9 +91,14 @@ export default function BookSearch({ onBookSelect, onCancel }) {
         coverImage: coverData?.dataUrl || null,
         coverWidth: coverData?.width || null,
         coverHeight: coverData?.height || null,
-        spineImage: spineImage,
-        backImage: backImage,
-        color: color,
+        spineImage: null,  // Let Book3D generate with extracted cover color
+        backImage: null,   // Let Book3D generate with extracted cover color
+        color: '#8B4513',  // Fallback color
+        // Additional metadata
+        publishYear: book.firstPublishYear || null,
+        isbn: book.isbn || null,
+        subjects: book.subjects || [],
+        publisher: book.publishers?.[0] || null,
       }
 
       onBookSelect(bookData)

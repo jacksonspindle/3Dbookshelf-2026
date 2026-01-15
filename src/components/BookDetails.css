@@ -175,6 +175,37 @@
   flex-shrink: 0;
 }
 
+/* Subjects/Genres */
+.book-subjects {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.book-subjects h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.5);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0;
+}
+
+.subjects-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.subject-tag {
+  padding: 6px 12px;
+  background: rgba(139, 92, 246, 0.15);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 20px;
+  font-size: 0.8125rem;
+  color: #c4b5fd;
+}
+
 .book-description {
   display: flex;
   flex-direction: column;

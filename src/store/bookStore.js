@@ -61,59 +61,192 @@ export const calculateBookDimensions = (book) => {
 }
 
 // Calculate book position on shelves
-const calculateBookPositions = (books) => {
+// forceBookToShelf: { bookId, shelf, insertIndex } - forces a book to a specific shelf and position
+const calculateBookPositions = (books, forceBookToShelf = null) => {
   const { shelfWidth, shelfHeight, shelfThickness, bookSpacing, shelfCount } = SHELF_CONFIG
-  const positionedBooks = []
 
   // Total height of bookshelf
   const totalHeight = shelfCount * shelfHeight
   const startY = -totalHeight / 2
 
-  let currentShelf = 0
-  let currentX = -shelfWidth / 2 + bookSpacing // Start from left edge
+  // Helper to get Y position for a shelf
+  const getShelfY = (shelfIndex, bookHeight) => {
+    const shelfBoardIndex = shelfCount - 1 - shelfIndex
+    const shelfBoardY = startY + shelfBoardIndex * shelfHeight
+    const shelfSurfaceY = shelfBoardY + shelfThickness / 2
+    return shelfSurfaceY + bookHeight / 2
+  }
 
-  for (const book of books) {
+  // If forcing a book to a shelf with specific position
+  if (forceBookToShelf) {
+    const { bookId, shelf: targetShelf, insertIndex, targetX } = forceBookToShelf
+    const forcedBook = books.find(b => b.id === bookId)
+    if (!forcedBook) return calculateBookPositions(books) // Fallback
+
+    // Calculate dimensions for the forced book
+    const { width: forcedWidth, height: forcedHeight, depth: forcedDepth } = calculateBookDimensions(forcedBook)
+
+    // Get other books - KEEP their existing shelf assignments (don't recalculate)
+    const otherBooks = books.filter(b => b.id !== bookId)
+
+    // Group books by their CURRENT shelf (preserving user's arrangement)
+    const booksByShelf = {}
+    for (let i = 0; i < shelfCount; i++) {
+      booksByShelf[i] = []
+    }
+
+    for (const book of otherBooks) {
+      const shelf = book.shelf !== undefined ? book.shelf : 0
+      if (shelf < shelfCount) {
+        // Keep existing dimensions or recalculate if missing
+        const dims = book.width ? { width: book.width, height: book.height, depth: book.depth } : calculateBookDimensions(book)
+        booksByShelf[shelf].push({
+          ...book,
+          ...dims
+        })
+      }
+    }
+
+    // Sort each shelf by X position to maintain order
+    for (let i = 0; i < shelfCount; i++) {
+      booksByShelf[i].sort((a, b) => (a.position?.x || 0) - (b.position?.x || 0))
+    }
+
+    // Check if target shelf is empty (no other books on it)
+    const isEmptyShelf = booksByShelf[targetShelf].length === 0
+
+    // Create the forced book entry with initial position
+    const forcedBookEntry = {
+      ...forcedBook,
+      width: forcedWidth,
+      height: forcedHeight,
+      depth: forcedDepth,
+      shelf: targetShelf,
+      position: { x: 0, y: getShelfY(targetShelf, forcedHeight), z: 0 }
+    }
+
+    if (isEmptyShelf && targetX !== null) {
+      // Empty shelf with a specific X position - place book exactly there
+      // Clamp X to stay within shelf bounds
+      const minX = -shelfWidth / 2 + bookSpacing + forcedWidth / 2
+      const maxX = shelfWidth / 2 - bookSpacing - forcedWidth / 2
+      const clampedX = Math.max(minX, Math.min(maxX, targetX))
+
+      forcedBookEntry.position.x = clampedX
+      booksByShelf[targetShelf].push(forcedBookEntry)
+    } else {
+      // Shelf has other books OR no specific X - use insertion logic
+      // Figure out where to insert on the target shelf
+      let insertPositionOnShelf = 0
+      for (const b of booksByShelf[targetShelf]) {
+        const globalIndex = books.findIndex(ob => ob.id === b.id)
+        if (globalIndex < insertIndex) {
+          insertPositionOnShelf++
+        }
+      }
+
+      // Insert the forced book at the calculated position on the target shelf
+      booksByShelf[targetShelf].splice(insertPositionOnShelf, 0, forcedBookEntry)
+
+      // Recalculate X positions for the target shelf (pack books together)
+      let x = -shelfWidth / 2 + bookSpacing
+      for (const book of booksByShelf[targetShelf]) {
+        book.position.x = x + book.width / 2
+        x += book.width + bookSpacing
+      }
+    }
+
+    // Build final result - keep other shelves as-is, use updated target shelf
+    const result = []
+    for (let shelfIdx = 0; shelfIdx < shelfCount; shelfIdx++) {
+      for (const book of booksByShelf[shelfIdx]) {
+        result.push({
+          ...book,
+          shelf: shelfIdx,
+          position: {
+            x: book.position.x,
+            y: getShelfY(shelfIdx, book.height),
+            z: 0
+          }
+        })
+      }
+    }
+
+    return result
+  }
+
+  // Normal calculation - PRESERVE existing shelf assignments
+  // Only use sequential fill for books without a shelf assignment (new books)
+
+  // Separate books with and without shelf assignments
+  const booksWithShelf = books.filter(b => b.shelf !== undefined)
+  const booksWithoutShelf = books.filter(b => b.shelf === undefined)
+
+  // Group existing books by their shelf
+  const booksByShelf = {}
+  for (let i = 0; i < shelfCount; i++) {
+    booksByShelf[i] = []
+  }
+
+  for (const book of booksWithShelf) {
+    const shelf = book.shelf < shelfCount ? book.shelf : 0
+    const { width, height, depth } = calculateBookDimensions(book)
+    booksByShelf[shelf].push({
+      ...book,
+      width,
+      height,
+      depth
+    })
+  }
+
+  // Sort each shelf by X position to maintain order
+  for (let i = 0; i < shelfCount; i++) {
+    booksByShelf[i].sort((a, b) => (a.position?.x || 0) - (b.position?.x || 0))
+  }
+
+  // Place new books (without shelf) on first available shelf with space
+  for (const book of booksWithoutShelf) {
     const { width, height, depth } = calculateBookDimensions(book)
 
-    // Check if book fits on current shelf
-    if (currentX + width > shelfWidth / 2 - bookSpacing) {
-      // Move to next shelf
-      currentShelf++
-      currentX = -shelfWidth / 2 + bookSpacing
+    // Find a shelf with enough space
+    let targetShelf = 0
+    for (let s = 0; s < shelfCount; s++) {
+      // Calculate current width used on this shelf
+      let usedWidth = bookSpacing
+      for (const b of booksByShelf[s]) {
+        usedWidth += b.width + bookSpacing
+      }
 
-      // If no more shelves available, stop adding books
-      if (currentShelf >= shelfCount) {
+      if (usedWidth + width + bookSpacing <= shelfWidth) {
+        targetShelf = s
         break
       }
     }
 
-    // Calculate shelf surface Y position
-    // Shelf boards are at: startY + i * shelfHeight for i = 0 to shelfCount
-    // - i=0 is the bottom board
-    // - i=shelfCount is the top board (roof)
-    // Books on "shelf 0" (top visible shelf) sit on board at index (shelfCount-1)
-    // Books on "shelf 1" sit on board at index (shelfCount-2), etc.
-    const shelfBoardIndex = shelfCount - 1 - currentShelf
-    const shelfBoardY = startY + shelfBoardIndex * shelfHeight
-    const shelfSurfaceY = shelfBoardY + shelfThickness / 2
-
-    // Book Y position: bottom of book sits on shelf surface
-    const bookY = shelfSurfaceY + height / 2
-
-    positionedBooks.push({
+    booksByShelf[targetShelf].push({
       ...book,
-      position: {
-        x: currentX + width / 2,
-        y: bookY,
-        z: 0,
-      },
       width,
       height,
-      depth,
-      shelf: currentShelf,
+      depth
     })
+  }
 
-    currentX += width + bookSpacing
+  // Calculate positions for all books on all shelves
+  const positionedBooks = []
+  for (let shelfIdx = 0; shelfIdx < shelfCount; shelfIdx++) {
+    let x = -shelfWidth / 2 + bookSpacing
+    for (const book of booksByShelf[shelfIdx]) {
+      positionedBooks.push({
+        ...book,
+        shelf: shelfIdx,
+        position: {
+          x: x + book.width / 2,
+          y: getShelfY(shelfIdx, book.height),
+          z: 0,
+        },
+      })
+      x += book.width + bookSpacing
+    }
   }
 
   return positionedBooks
@@ -125,10 +258,66 @@ const useBookStore = create(
       books: [],
       selectedBook: null,
       isAddModalOpen: false,
+      sortOption: 'dateAdded-desc', // Default sort
+
+      // Drag and drop state
+      draggingBook: null,
+      dropTargetIndex: null,
+      dropTargetShelf: null,
+      dropTargetX: null, // X position where user wants to drop
 
       // Open/close add book modal
       openAddModal: () => set({ isAddModalOpen: true }),
       closeAddModal: () => set({ isAddModalOpen: false }),
+
+      // Drag and drop actions
+      startDragging: (bookId) => {
+        const book = get().books.find(b => b.id === bookId)
+        set({ draggingBook: book, selectedBook: null })
+      },
+
+      updateDropTarget: (targetIndex, targetShelf = null, targetX = null) => {
+        set({ dropTargetIndex: targetIndex, dropTargetShelf: targetShelf, dropTargetX: targetX })
+      },
+
+      endDragging: () => {
+        const { draggingBook, dropTargetIndex, dropTargetShelf, dropTargetX, books } = get()
+
+        if (draggingBook && dropTargetIndex !== null && dropTargetShelf !== null) {
+          const fromIndex = books.findIndex(b => b.id === draggingBook.id)
+          const currentShelf = draggingBook.shelf
+
+          // Check if actually moving to a different position or shelf
+          const isMovingToNewPosition = fromIndex !== dropTargetIndex
+          const isMovingToNewShelf = dropTargetShelf !== currentShelf
+
+          if (fromIndex !== -1 && (isMovingToNewPosition || isMovingToNewShelf)) {
+            // Use force parameter for ALL moves (both same-shelf and cross-shelf)
+            // This ensures consistent positioning behavior
+            const forceParam = {
+              bookId: draggingBook.id,
+              shelf: dropTargetShelf,
+              insertIndex: dropTargetIndex,
+              targetX: dropTargetX // Pass X position for free placement
+            }
+
+            set({
+              books: calculateBookPositions(books, forceParam),
+              draggingBook: null,
+              dropTargetIndex: null,
+              dropTargetShelf: null,
+              dropTargetX: null
+            })
+            return
+          }
+        }
+
+        set({ draggingBook: null, dropTargetIndex: null, dropTargetShelf: null, dropTargetX: null })
+      },
+
+      cancelDragging: () => {
+        set({ draggingBook: null, dropTargetIndex: null, dropTargetShelf: null, dropTargetX: null })
+      },
 
       // Select a book to view details
       selectBook: (bookId) => {
@@ -152,6 +341,11 @@ const useBookStore = create(
           coverHeight: bookData.coverHeight || null,
           color: bookData.color || '#8B4513',
           createdAt: new Date().toISOString(),
+          // Additional metadata
+          publishYear: bookData.publishYear || null,
+          isbn: bookData.isbn || null,
+          subjects: bookData.subjects || [],
+          publisher: bookData.publisher || null,
         }
 
         set((state) => {
@@ -184,21 +378,47 @@ const useBookStore = create(
         })
       },
 
-      // Sort books by author last name
-      sortByAuthorLastName: () => {
+      // Sort books by various options
+      sortBooks: (sortOption) => {
         set((state) => {
           const sortedBooks = [...state.books].sort((a, b) => {
-            // Extract last name (last word of author string)
-            const getLastName = (author) => {
-              if (!author) return ''
-              const parts = author.trim().split(' ')
-              return parts[parts.length - 1].toLowerCase()
+            switch (sortOption) {
+              case 'title-asc':
+                return (a.title || '').toLowerCase().localeCompare((b.title || '').toLowerCase())
+              case 'title-desc':
+                return (b.title || '').toLowerCase().localeCompare((a.title || '').toLowerCase())
+              case 'author-asc': {
+                const getLastName = (author) => {
+                  if (!author) return ''
+                  const parts = author.trim().split(' ')
+                  return parts[parts.length - 1].toLowerCase()
+                }
+                return getLastName(a.author).localeCompare(getLastName(b.author))
+              }
+              case 'author-desc': {
+                const getLastName = (author) => {
+                  if (!author) return ''
+                  const parts = author.trim().split(' ')
+                  return parts[parts.length - 1].toLowerCase()
+                }
+                return getLastName(b.author).localeCompare(getLastName(a.author))
+              }
+              case 'dateAdded-asc':
+                return new Date(a.createdAt) - new Date(b.createdAt)
+              case 'dateAdded-desc':
+                return new Date(b.createdAt) - new Date(a.createdAt)
+              case 'pages-asc':
+                return (a.pageCount || 0) - (b.pageCount || 0)
+              case 'pages-desc':
+                return (b.pageCount || 0) - (a.pageCount || 0)
+              default:
+                return 0
             }
-            const lastNameA = getLastName(a.author)
-            const lastNameB = getLastName(b.author)
-            return lastNameA.localeCompare(lastNameB)
           })
-          return { books: calculateBookPositions(sortedBooks) }
+          return {
+            books: calculateBookPositions(sortedBooks),
+            sortOption
+          }
         })
       },
 
@@ -225,7 +445,13 @@ const useBookStore = create(
           coverHeight: book.coverHeight,
           color: book.color,
           createdAt: book.createdAt,
-        }))
+          // Additional metadata
+          publishYear: book.publishYear,
+          isbn: book.isbn,
+          subjects: book.subjects,
+          publisher: book.publisher,
+        })),
+        sortOption: state.sortOption,
       }),
       // Merge function to calculate positions when rehydrating from storage
       merge: (persistedState, currentState) => {
